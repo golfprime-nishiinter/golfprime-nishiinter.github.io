@@ -2,10 +2,16 @@
 # banners/src/01.jpg〜12.jpg（2026-11-26 に康太さんから受領した12か月分）から今月の1枚を選び、
 # src/set_banner.py → src/build.cjs → commit → push → GitHub Pages の再ビルド まで行う。
 # 毎日 0:05（日本時間）に動き、banner.json の月が今月と同じなら何もしない（1日に失敗しても翌日に追いつく）。
+# GitHub の定時実行は混雑で何時間も遅れることがある（2026-12-01 は 0:05 の回が 14:42 に動いた）ため、
+# 0:05 のあとも朝まで数回動かす。2回目以降は「同じ月なので何もしない」で終わる。
 name: monthly-banner
 on:
   schedule:
-    - cron: '5 15 * * *'   # UTC 15:05 = 日本時間 0:05
+    - cron: '5 15 * * *'    # UTC 15:05 = 日本時間 0:05
+    - cron: '35 16 * * *'   # 日本時間 1:35（遅延対策の予備）
+    - cron: '5 18 * * *'    # 日本時間 3:05（同上）
+    - cron: '35 20 * * *'   # 日本時間 5:35（同上）
+    - cron: '5 22 * * *'    # 日本時間 7:05（同上）
   workflow_dispatch: {}
 permissions:
   contents: write
