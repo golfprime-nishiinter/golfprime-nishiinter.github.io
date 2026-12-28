@@ -180,8 +180,10 @@ def offer(name, price, monthly=False):
 
 def store_node(p):
     offers = [offer('月会費（24時間・回数制限なし）', 7700, monthly=True)]
-    if p == '/price/':  # 初期費用は料金ページにだけ載せているので、札も料金ページだけ
-        offers += [offer('入会金', 5000), offer('システム利用料', 5000)]
+    if p == '/price/':  # 初期費用とほかのプランは料金ページにだけ載せているので、札も料金ページだけ
+        offers += [offer('ジュニアサポートプラン（18歳以下のジュニア1名とご家族の大人1名）', 9900, monthly=True),
+                   offer('法人プラン（2名の場合。人数は相談）', 11000, monthly=True),
+                   offer('入会金', 5000), offer('システム利用料', 5000)]
     return {
         '@type': 'SportsActivityLocation', '@id': STORE_ID, 'name': SITE,
         'alternateName': ['GOLF PRIME 金沢西インタースタジオ', 'ゴルフプライム金沢西インタースタジオ'],
