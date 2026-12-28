@@ -11,10 +11,11 @@ GOLF PRIME 西インター店 SEOサイト（HP）ビルドスクリプト
          リンクはサイト内絶対パス（例 /practice/slice/）で書く。画像は /assets/xxx.jpg
          セクション一覧ページ（/beginner/ など）のカード一覧と、トップページのカード一覧は
          配下の記事から自動生成されるので、記事を追加するだけで一覧に載る
+         AI・検索向けの「店の情報の札」（構造化データ）も全ページに自動で入る（画面には出ない。ld_json）
 出力:    guide/<path>/index.html, guide/sitemap.xml, guide/sitemap.html, robots.txt
 公開URL: https://golfprime-nishiinter.github.io/guide/
 """
-import re, os, sys, io, html, datetime, shutil
+import re, os, sys, io, html, json, datetime, shutil, subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGES = os.path.join(ROOT, 'seo-src', 'pages')
@@ -121,7 +122,9 @@ def to_base(fragment):
 
 DEADLINE_RE = re.compile(r'\d{1,2}月\d{1,2}日\([日月火水木金土]\)')
 def dyn_deadline(fragment):
-    return DEADLINE_RE.sub(lambda m: '<span data-mdw="{M}月{D}日({W})">%s</span>' % m.group(0), fragment)
+    # 画面では site.js が今月末の日付に書き換える。AIや検索の読み取りは元の文だけを読むので、
+    # 元の文には決まった日付を残さず「月末」と書く（9月30日の表示が12月まで残っていたため。2026-12-28）
+    return DEADLINE_RE.sub('<span data-mdw="{M}月{D}日({W})">月末</span>', fragment)
 
 def crumb(p):
     if p == '/':
@@ -132,6 +135,93 @@ def crumb(p):
         items.append('<a href="%s%s">%s</a>' % (BASE, sec, esc(short_title(sec))))
     items.append('<span>%s</span>' % esc(pages[p]['h1']))
     return '<nav class="crumb" aria-label="パンくず">' + ' › '.join(items) + '</nav>'
+
+# ---------- AI・検索向けの「店の情報の札」（構造化データ JSON-LD） ----------
+# 2026-12-28 康太さん承認で追加。画面には出ない。書くのは、そのページに載せている事実だけ
+STORE_ID = ORIGIN + BASE + '/#store'
+SITE_ID = ORIGIN + BASE + '/#website'
+
+def git_dates():
+    """記事の公開日（最初のコミット）と更新日（最後のコミット）。未コミットの記事・直したページは今日の日付"""
+    today = datetime.date.today().isoformat()
+    first, last = {}, {}
+    def git(*args):
+        return subprocess.run(['git', '-c', 'core.quotepath=false'] + list(args), cwd=ROOT,
+                              capture_output=True, encoding='utf-8', check=True).stdout.splitlines()
+    try:
+        day = today
+        for line in git('log', '--format=@%ad', '--date=short', '--name-only', '--', 'seo-src/pages'):
+            if line.startswith('@'):
+                day = line[1:]
+            elif line:
+                last.setdefault(line, day)
+                first[line] = day
+        for line in git('diff', '--name-only', 'HEAD', '--', 'seo-src/pages'):
+            last[line] = today
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    def dates(p):
+        key = 'seo-src/pages' + p + 'page.html'
+        return first.get(key, today), last.get(key, today)
+    return dates
+
+page_dates = git_dates()
+
+def plain(fragment):
+    return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', '', fragment))).strip()
+
+def offer(name, price, monthly=False):
+    spec = {'@type': 'UnitPriceSpecification', 'price': price, 'priceCurrency': 'JPY', 'valueAddedTaxIncluded': True}
+    if monthly:
+        spec['unitCode'] = 'MON'
+    return {'@type': 'Offer', 'name': name, 'price': price, 'priceCurrency': 'JPY', 'priceSpecification': spec}
+
+def store_node(p):
+    offers = [offer('月会費（24時間・回数制限なし）', 7700, monthly=True)]
+    if p == '/price/':  # 初期費用は料金ページにだけ載せているので、札も料金ページだけ
+        offers += [offer('入会金', 5000), offer('システム利用料', 5000)]
+    return {
+        '@type': 'SportsActivityLocation', '@id': STORE_ID, 'name': SITE,
+        'alternateName': ['GOLF PRIME 金沢西インタースタジオ', 'ゴルフプライム金沢西インタースタジオ'],
+        'description': '金沢西インターすぐそばの、24時間・年中無休のインドアゴルフ練習場。月額7,700円(税込)で回数制限なし。貸クラブ・駐車場あり。',
+        'url': ORIGIN + BASE + '/', 'image': ORIGIN + BASE + '/assets/img_14cc5aa0f6.jpg',
+        'telephone': '+81-90-9443-0562',
+        'address': {'@type': 'PostalAddress', 'postalCode': '921-8061', 'addressCountry': 'JP',
+                    'addressRegion': '石川県', 'addressLocality': '金沢市', 'streetAddress': '森戸2丁目198'},
+        'geo': {'@type': 'GeoCoordinates', 'latitude': 36.55777, 'longitude': 136.59861},
+        'hasMap': 'https://www.google.com/maps?cid=4953749758869920398',
+        'openingHoursSpecification': {'@type': 'OpeningHoursSpecification',
+                                      'dayOfWeek': ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+                                      'opens': '00:00', 'closes': '23:59'},
+        'priceRange': '月額7,700円(税込)', 'currenciesAccepted': 'JPY', 'makesOffer': offers,
+        'amenityFeature': [{'@type': 'LocationFeatureSpecification', 'name': n, 'value': True} for n in ('駐車場', '貸クラブ')],
+        'sameAs': ['https://golfprime.jp/nishiinter/', 'https://www.instagram.com/golfprime_nishiinter/'],
+    }
+
+def ld_json(p):
+    pg, url, sec = pages[p], ORIGIN + BASE + p, section_of(p)
+    published, modified = page_dates(p)
+    page = {'url': url, 'description': plain(pg['desc']), 'inLanguage': 'ja', 'dateModified': modified, 'isPartOf': {'@id': SITE_ID}}
+    if p != sec:  # 記事
+        page.update({'@type': 'Article', '@id': url + '#article', 'headline': plain(pg['h1']), 'mainEntityOfPage': url,
+                     'datePublished': published, 'author': {'@id': STORE_ID}, 'publisher': {'@id': STORE_ID}})
+    elif p != '/' and children(p):  # 記事の一覧ページ
+        page.update({'@type': 'CollectionPage', '@id': url + '#page', 'name': plain(short_title(p))})
+    else:  # トップ・料金・設備・アクセスなど
+        page.update({'@type': 'WebPage', '@id': url + '#page', 'name': plain(short_title(p)), 'about': {'@id': STORE_ID}})
+    graph = [store_node(p),
+             {'@type': 'WebSite', '@id': SITE_ID, 'url': ORIGIN + BASE + '/', 'name': SITE, 'inLanguage': 'ja', 'publisher': {'@id': STORE_ID}},
+             page]
+    if p != '/':  # パンくず（画面の表示と同じ並び）
+        trail = [('ホーム', '/')] + ([(short_title(sec), sec)] if p != sec and sec in pages else []) + [(pg['h1'], p)]
+        graph.append({'@type': 'BreadcrumbList', 'itemListElement': [
+            {'@type': 'ListItem', 'position': i, 'name': plain(n), 'item': ORIGIN + BASE + q} for i, (n, q) in enumerate(trail, 1)]})
+    qa = re.findall(r'<details><summary>(.*?)</summary>(.*?)</details>', pg['article'], re.S)
+    if qa:  # よくある質問（画面に出ている文のまま）
+        graph.append({'@type': 'FAQPage', '@id': url + '#faq', 'mainEntity': [
+            {'@type': 'Question', 'name': plain(q), 'acceptedAnswer': {'@type': 'Answer', 'text': plain(a)}} for q, a in qa]})
+    data = json.dumps({'@context': 'https://schema.org', '@graph': graph}, ensure_ascii=False, separators=(',', ':'))
+    return '<script type="application/ld+json">%s</script>' % data.replace('<', '\\u003c')
 
 def render(p):
     pg = pages[p]
@@ -163,6 +253,7 @@ def render(p):
 <meta property="og:site_name" content="{SITE}">
 {FONTS}
 {FAVICON}
+{ld_json(p)}
 {GA}
 <style>{STYLE}</style>
 </head>
@@ -209,6 +300,7 @@ items = ''.join('<h2>%s</h2><ul>%s</ul>' % (esc(short_title(sec)) if sec in page
                 ''.join('<li><a href="%s%s">%s</a></li>' % (BASE, p, esc(short_title(p))) for p in lst))
                 for sec, lst in groups.items())
 sm = render('/')  # 雛形として使い、中身だけ差し替える
+sm = re.sub(r'<script type="application/ld\+json">.*?</script>\n', '', sm, flags=re.S)  # トップページの札は外す
 sm = re.sub(r'<title>.*?</title>', '<title>サイトマップ｜%s</title>' % SITE, sm)
 sm = re.sub(r'<main class="wrap">.*?</main>', '<main class="wrap"><article><h1>サイトマップ</h1><section class="related">%s</section></article>%s</main>' % (items, CTA), sm, flags=re.S)
 sm = re.sub(r'<link rel="canonical" href="[^"]*">', '<link rel="canonical" href="%s%s/sitemap.html"><meta name="robots" content="noindex,follow">' % (ORIGIN, BASE), sm)
