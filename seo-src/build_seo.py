@@ -93,7 +93,9 @@ def load_pages():
         article = re.search(r'<article>(.*?)</article>', src, re.S).group(1).strip()
         rel_m = re.search(r'<section class="related">.*?</section>', src, re.S)
         h1 = re.search(r'<h1>(.*?)</h1>', article, re.S)
-        pages[path] = dict(path=path, title=title, desc=desc, article=article,
+        # <article> と「あわせて読みたい」の外に書いた文は、ページに出ずに捨てられる（最後の検査で止める）
+        outside = re.sub(r'<!--.*?-->|<article>.*?</article>|<section class="related">.*?</section>', '', src, flags=re.S).strip()
+        pages[path] = dict(path=path, title=title, desc=desc, article=article, outside=outside,
                            related=rel_m.group(0) if rel_m else '',
                            h1=re.sub(r'<[^>]+>', '', h1.group(1)) if h1 else title.split('｜')[0],
                            mtime=datetime.date.fromtimestamp(os.path.getmtime(os.path.join(dirpath, 'page.html'))))
@@ -327,4 +329,7 @@ for p in pages:
 print('pages:', len(pages), ' broken links:', len(broken))
 for b in broken:
     print('  BROKEN', b)
-sys.exit(1 if broken else 0)
+dropped = [p for p in pages if pages[p]['outside']]
+for p in dropped:
+    print('  DROPPED', p, '<article> の外に書いた文があり、ページに出ない。</article> の前に移す:', pages[p]['outside'][:60])
+sys.exit(1 if broken or dropped else 0)
